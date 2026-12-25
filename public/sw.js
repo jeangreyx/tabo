@@ -1,6 +1,6 @@
 // Saves one complete copy of the game so it opens instantly and works offline.
 // deploy.sh changes this name on every release, which is what makes phones update.
-const CACHE = 'tabo-5479689099';
+const CACHE = 'tabo-6e086029dd';
 const FILES = ['./', 'style.css', 'app.js', 'engine.js', 'cards.js', 'sfx.js', 'art.js', 'config.js', 'qr.js',
   'manifest.webmanifest', 'fonts/bagel.woff2', 'fonts/onest.woff2', 'icons/icon-192.png'];
 self.addEventListener('install', (e) => {

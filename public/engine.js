@@ -6,6 +6,8 @@ export const SKIPS = 3;        // skips allowed per turn
 export const LEAD = 3000;      // 3-2-1 before the clock starts
 export const SECS = [60, 75, 90];
 export const ROUNDS = [3, 5, 8]; // turns each team gets
+export const TEAMS = [2, 3, 4, 5];
+const NAMES = ['Team Tabo', 'Team Tsinelas', 'Team Walis', 'Team Kaldero', 'Team Payong'];
 
 const shuffled = (n) => {
   const a = [...Array(n).keys()];
@@ -20,7 +22,7 @@ export const create = (party = false) => ({
   party,
   phase: 'lobby',              // lobby, ready, play, recap, final
   opts: { secs: 60, rounds: 5 },
-  teams: [{ name: 'Team Tabo', score: 0 }, { name: 'Team Tsinelas', score: 0 }],
+  teams: NAMES.slice(0, 2).map((name) => ({ name, score: 0 })),
   players: [],                 // party only: { id, name, team, on, turns }
   giver: null,
   turn: 0,
@@ -31,7 +33,8 @@ export const create = (party = false) => ({
   pausedLeft: null,
 });
 
-const active = (s) => s.turn % 2;
+const active = (s) => s.turn % s.teams.length;
+const isTeam = (s, t) => Number.isInteger(t) && t >= 0 && t < s.teams.length;
 const cardAt = (s) => s.deck[s.pos % s.deck.length];
 const host = (s) => (s.players.find((p) => p.on) || {}).id;
 export const points = (log) => [
@@ -61,7 +64,7 @@ function endTurn(s) {
 }
 
 export const canStart = (s) =>
-  !s.party || [0, 1].every((t) => s.players.filter((p) => p.team === t).length >= 2);
+  !s.party || s.teams.every((_, t) => s.players.filter((p) => p.team === t).length >= 2);
 
 export function roleOf(s, me) {
   if (!s.party) return 'solo';
@@ -87,18 +90,22 @@ export function act(s, a, me = null, now = Date.now()) {
       if (!boss || s.phase !== 'lobby') return false;
       if (SECS.includes(a.secs)) s.opts.secs = a.secs;
       if (ROUNDS.includes(a.rounds)) s.opts.rounds = a.rounds;
+      if (TEAMS.includes(a.teams) && a.teams !== s.teams.length) {
+        s.teams = NAMES.slice(0, a.teams).map((name, i) => s.teams[i] || { name, score: 0 });
+        s.players.forEach((p, i) => (p.team = i % a.teams)); // deal everyone out evenly again
+      }
       return true;
 
     case 'name': {
       const name = clean(a.name, 18);
-      if (!boss || s.phase !== 'lobby' || ![0, 1].includes(a.team) || !name) return false;
+      if (!boss || s.phase !== 'lobby' || !isTeam(s, a.team) || !name) return false;
       s.teams[a.team].name = name;
       return true;
     }
 
     case 'team': {
       const p = s.players.find((x) => x.id === (a.id ?? me));
-      if (!p || !between || (p.id !== me && !boss) || ![0, 1].includes(a.team)) return false;
+      if (!p || !between || (p.id !== me && !boss) || !isTeam(s, a.team)) return false;
       p.team = a.team;
       if (s.phase === 'ready') pickGiver(s);
       return true;
@@ -172,7 +179,9 @@ export function act(s, a, me = null, now = Date.now()) {
       if (!runs || s.phase !== 'recap') return false;
       const [us, them] = points(s.log);
       s.teams[active(s)].score += us;
-      s.teams[1 - active(s)].score += them;
+      // Two teams: a Bawal is the other team's point. More teams: it costs your own team one.
+      if (s.teams.length === 2) s.teams[1 - active(s)].score += them;
+      else s.teams[active(s)].score -= them;
       const g = s.players.find((p) => p.id === s.giver);
       if (g) { g.turns++; g.got += us; }
       for (const x of s.log) {
@@ -182,7 +191,8 @@ export function act(s, a, me = null, now = Date.now()) {
       s.log = [];
       s.turn++;
       // A tie simply keeps going, one more turn each, until someone is ahead.
-      const over = s.turn >= s.opts.rounds * 2 && s.turn % 2 === 0 && s.teams[0].score !== s.teams[1].score;
+      const [first, second] = s.teams.map((t) => t.score).sort((a, b) => b - a);
+      const over = s.turn >= s.opts.rounds * s.teams.length && active(s) === 0 && first !== second;
       s.phase = over ? 'final' : 'ready';
       if (!over) pickGiver(s);
       return true;
@@ -205,7 +215,7 @@ export const clean = (v, max) =>
 export function addPlayer(s, id, name) {
   const count = (t) => s.players.filter((p) => p.team === t).length;
   const mates = (t) => s.players.filter((p) => p.team === t).map((p) => p.turns);
-  const team = count(0) <= count(1) ? 0 : 1;
+  const team = s.teams.reduce((best, _, t) => (count(t) < count(best) ? t : best), 0);
   // a latecomer starts level with their team instead of being handed every turn
   s.players.push({ id, name, team, on: true, turns: Math.max(0, Math.min(...mates(team), 99) % 99), got: 0, buzz: 0 });
 }

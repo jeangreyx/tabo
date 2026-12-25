@@ -97,6 +97,26 @@ test('party: roles, secrecy, and fair turns with uneven teams', () => {
   assert.ok(Math.max(...by(0)) - Math.min(...by(0)) <= 1);
 });
 
+test('five pairs: everyone dealt out, order, Bawal costs a point, ties at the top play on', () => {
+  const s = party(10);
+  act(s, { t: 'opts', teams: 5, rounds: 3 }, 'p0');
+  assert.deepEqual(s.teams.map((_, t) => s.players.filter((p) => p.team === t).length), [2, 2, 2, 2, 2]);
+  assert.ok(act(s, { t: 'start' }, 'p0'));
+  for (let i = 0; i < 15; i++) {
+    assert.equal(s.players.find((p) => p.id === s.giver).team, i % 5);
+    assert.equal(s.players.filter((p) => view(s, p.id).role === 'guesser').length, 1);
+    act(s, { t: 'go' }, s.giver, T);
+    if (i === 2) act(s, { t: 'bawal', n: s.pos }, s.players.find((p) => p.team === 4).id, T + LEAD);
+    act(s, { t: 'tick' }, null, s.endsAt); act(s, { t: 'next' }, s.giver);
+  }
+  assert.deepEqual(s.teams.map((t) => t.score), [0, 0, -1, 0, 0]);
+  assert.equal(s.phase, 'ready', 'a tie for first plays another round');
+  for (let i = 0; i < 5; i++) takeTurn(s, i === 3 ? 2 : 0);
+  assert.equal(s.phase, 'final');
+  act(s, { t: 'lobby' }, 'p0'); act(s, { t: 'opts', teams: 2 }, 'p0');
+  assert.ok(s.players.every((p) => p.team < 2));
+});
+
 test('party: "let someone else go" works through the whole team', () => {
   const s = party(8);
   act(s, { t: 'start' }, 'p0');
@@ -121,7 +141,7 @@ test('party: people leaving, joining late, and hostile input never break a room'
   for (let i = 0; i < 60000; i++) {
     now += Math.random() * 3000;
     if (!s.players.length) addPlayer(s, any(['p1', 'late']), 'Back');
-    const a = { t: any(kinds), n: Math.random() < 0.6 ? s.pos : any(junk), id: any(junk), team: any(junk), i: any(junk), r: any(['got', 'bawal', 'x', null]), name: any(junk), secs: any(junk), rounds: any(junk) };
+    const a = { t: any(kinds), n: Math.random() < 0.6 ? s.pos : any(junk), id: any(junk), team: any(junk), i: any(junk), r: any(['got', 'bawal', 'x', null]), name: any(junk), secs: any(junk), rounds: any(junk), teams: any([2, 3, 4, 5, 'x', null]) };
     act(s, a, any(['p0', 'p1', 'p2', 'p3', 'late', 'nobody', null]), now);
     const v = view(s, 'p1', now);
     assert.ok(['lobby', 'ready', 'play', 'recap', 'final'].includes(v.phase) && Number.isFinite(v.left));

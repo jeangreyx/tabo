@@ -58,7 +58,7 @@ function dispatch(a) {
 function loadSolo() {
   const s = store.get('solo');
   // a new deck size makes a saved shuffle meaningless
-  if (!s || s.party || s.deck?.length !== CARDS.length || !s.opts || s.teams?.length !== 2 || !s.log || !s.phase) return null;
+  if (!s || s.party || s.deck?.length !== CARDS.length || !s.opts || !rules.TEAMS.includes(s.teams?.length) || !s.log || !s.phase) return null;
   if (s.phase === 'play' && s.pausedLeft === null) {
     s.pausedLeft = Math.max(0, Math.min(s.endsAt - Date.now(), s.opts.secs * 1000));
     if (s.pausedLeft < 1000) s.pausedLeft = 1000;
@@ -178,7 +178,7 @@ function howTo() {
     h('p', null, 'Get your team to say the big word on the card. You can’t say the five words under it, any part of the big word, or act it out.'),
     h('dl', null,
       h('dt.got', null, 'Got it'), h('dd', null, 'They guessed it. One point for your team.'),
-      h('dt.bawal', null, 'Bawal'), h('dd', null, 'You said a forbidden word. The other team gets the point.'),
+      h('dt.bawal', null, 'Bawal'), h('dd', null, 'You said a forbidden word. The other team gets the point. With 3 or more teams, your team loses one instead.'),
       h('dt.skip', null, 'Skip'), h('dd', null, `No points. You get ${rules.SKIPS} each turn.`)),
     h('p', null, 'Tagalog, English, Taglish, all allowed. If there’s an argument, you can change any result when the turn ends.')));
 }
@@ -197,8 +197,9 @@ const quitButton = () => h('button.icon', {
 });
 function leave() { link.send({ t: 'act', a: { t: 'leave' } }); store.set('seat', null); setTimeout(() => { link.close(); goHome(); }, 60); }
 
-const slabs = (vw) => h('.slabs', null, vw.teams.map((t, i) =>
-  h(`.slab.t${i}` + (vw.phase === 'ready' && vw.active === i ? '.on' : ''), null, h('span', null, t.name), h('b', null, t.score))));
+const minus = (n) => String(n).replace('-', '−');
+const slabs = (vw) => h('.slabs' + (vw.teams.length > 2 ? '.many' : ''), null, vw.teams.map((t, i) =>
+  h(`.slab.t${i}` + (vw.phase === 'ready' && vw.active === i ? '.on' : ''), null, h('span', null, t.name), h('b', null, minus(t.score)))));
 
 function radios(name, label, values, fmt, current, disabled, onpick) {
   return h('fieldset.pick', { disabled }, h('legend', null, label), h('.seg', null, values.map((x) => {
@@ -283,7 +284,7 @@ function startSolo() {
   solo = rules.create();
   if (old) { // keep names, settings and our place in the deck, so cards don't repeat
     Object.assign(solo, { deck: old.deck, pos: old.pos + (old.phase === 'play' ? 1 : 0), opts: old.opts });
-    solo.teams.forEach((t, i) => (t.name = old.teams[i].name));
+    solo.teams = old.teams.map((t) => ({ name: t.name, score: 0 }));
   }
   mode = 'solo';
   store.set('solo', solo);
@@ -343,14 +344,16 @@ function lobby() {
         h('.qr', { role: 'img', 'aria-label': 'QR code to join this room' }, qr(url)),
         h('div', null, h('p', null, 'Room code'), h('strong', null, link.seat.code),
           h('button.btn.small', { onclick: (e) => share(url, e.currentTarget) }, 'Send link'))),
-      h('.teams', null, [0, 1].map((i) => h(`.team.t${i}`, null, teamName(i),
+      radios('teams', v.party ? 'Teams (changing this deals everyone out again)' : 'Teams', rules.TEAMS, String, v.teams.length, locked, (teams) => set({ teams })),
+      h('.teams', null, v.teams.map((_, i) => h(`.team.t${i}`, null, teamName(i),
         v.party && h('ul', null, v.players.filter((p) => p.team === i).map((p) => h('li' + (p.on ? '' : '.off'), null,
           v.boss && p.id !== v.me
             ? h('button', { onclick: () => managePlayer(p) }, p.name, h('small', null, p.on ? 'Move' : 'Offline'))
             : h('span', null, p.name, p.id === v.me && h('small', null, 'You'))))),
         v.party && mine && mine.team !== i && h('button.btn.small', { onclick: () => dispatch({ t: 'team', team: i }) }, 'Join this team')))),
       radios('secs', 'Seconds per turn', rules.SECS, String, v.opts.secs, locked, (secs) => set({ secs })),
-      radios('rounds', 'Turns per team', rules.ROUNDS, String, v.opts.rounds, locked, (rounds) => set({ rounds }))),
+      radios('rounds', 'Rounds', rules.ROUNDS, String, v.opts.rounds, locked, (rounds) => set({ rounds })),
+      h('p.hint', null, `Each team gives clues ${v.opts.rounds} times. About ${Math.round(v.opts.rounds * v.teams.length * (v.opts.secs + 30) / 300) * 5} minutes in all.`)),
     h('footer', null,
       v.boss
         ? h('button.btn.go', { disabled: !v.canStart, onclick: () => { document.activeElement?.blur?.(); dispatch({ t: 'start' }); } }, v.canStart ? 'Start the game' : 'Each team needs 2 players')
@@ -361,7 +364,7 @@ const hostName = () => v.players.find((p) => p.on)?.name || 'the host';
 
 function managePlayer(p) {
   ask(p.name, [
-    [`Move to ${v.teams[1 - p.team].name}`, () => dispatch({ t: 'team', id: p.id, team: 1 - p.team })],
+    ...v.teams.map((t, i) => [`Move to ${t.name}`, () => dispatch({ t: 'team', id: p.id, team: i })]).filter((_, i) => i !== p.team),
     ['Remove from the room', () => dispatch({ t: 'kick', id: p.id }), 'bad'], ['Cancel', null, 'text']]);
 }
 
@@ -385,13 +388,13 @@ function qr(url) {
 }
 
 function ready() {
-  const us = v.teams[v.active].name, them = v.teams[1 - v.active].name;
-  const extra = v.turn >= v.opts.rounds * 2;
+  const N = v.teams.length, us = v.teams[v.active].name, them = N === 2 ? v.teams[1 - v.active].name : 'the other teams';
+  const extra = v.turn >= v.opts.rounds * N;
   const mineToGive = v.role === 'giver';
   let title, text;
   if (!v.party) {
     title = `Pass the phone to ${us}`;
-    text = `Pick someone to give clues. ${them}, stand behind them and watch for forbidden words.`;
+    text = `Pick someone to give clues. ${N === 2 ? them : 'Everyone else'}, stand behind them and watch for forbidden words.`;
   } else if (!v.giver) {
     title = `${us} has no players`; text = 'Someone needs to switch teams.';
   } else if (mineToGive) {
@@ -403,7 +406,7 @@ function ready() {
   }
   const runs = !v.party || mineToGive || v.boss;
   return h(`section.ready.t${v.active}`, null,
-    h('header.bar', null, quitButton(), h('p', null, extra ? 'Tabla! One more turn each.' : `Turn ${Math.floor(v.turn / 2) + 1} of ${v.opts.rounds}`), soundButton()),
+    h('header.bar', null, quitButton(), h('p', null, extra ? 'Tabla! One more turn each.' : `Round ${Math.floor(v.turn / N) + 1} of ${v.opts.rounds}`), soundButton()),
     slabs(v),
     h('.call', null, h('h2', null, title), h('p', null, text)),
     h('footer.stack', null,
@@ -418,33 +421,35 @@ function recap() {
   const [us, them] = rules.points(v.log);
   const runs = v.boss || v.role === 'giver';
   const done = v.log.length;
-  const finalTurn = v.turn + 1 >= v.opts.rounds * 2 && (v.turn + 1) % 2 === 0;
+  const N = v.teams.length, pair = N === 2;
+  const finalTurn = v.turn + 1 >= v.opts.rounds * N && (v.turn + 1) % N === 0;
   return h(`section.recap.t${v.active}`, null,
     h('header.bar', null, h('span'), h('h2', null, 'Time’s up!'), h('span')),
-    h('.tally', null,
-      h(`.t${v.active}`, null, h('b', null, `+${us}`), h('span', null, v.teams[v.active].name)),
-      h(`.t${1 - v.active}`, null, h('b', null, `+${them}`), h('span', null, v.teams[1 - v.active].name))),
+    h('.tally' + (pair ? '' : '.one'), null,
+      h(`.t${v.active}`, null, h('b', null, pair || us >= them ? `+${pair ? us : us - them}` : minus(us - them)), h('span', null, v.teams[v.active].name)),
+      pair && h(`.t${1 - v.active}`, null, h('b', null, `+${them}`), h('span', null, v.teams[1 - v.active].name))),
     h('p.hint', null, runs ? 'Any arguments? Tap a result to change it.' : `${nameOf(v.giver)} can change a result if there’s an argument.`),
     h('ol.scroll', null, v.log.map((x, i) => {
       const [text, pts] = RESULT[x.r];
       const order = ['got', 'bawal', i === done - 1 && x.r !== 'skip' ? 'none' : 'skip'];
       const nextR = order[(order.indexOf(x.r) + 1) % 3];
       return h('li', { 'data-k': x.k }, h('span', null, x.w, x.r === 'bawal' && x.by && x.by !== v.giver && h('small', null, `Buzzed by ${nameOf(x.by)}`)),
-        h(`button.${x.r}`, { disabled: !runs, 'aria-label': `${x.w}: ${text}. Change`, onclick: () => { sfx.lift(); dispatch({ t: 'fix', i, r: nextR }); } }, text, h('small', null, pts)));
+        h(`button.${x.r}`, { disabled: !runs, 'aria-label': `${x.w}: ${text}. Change`, onclick: () => { sfx.lift(); dispatch({ t: 'fix', i, r: nextR }); } }, text, h('small', null, x.r === 'bawal' && !pair ? '−1' : pts)));
     })),
     h('footer', null, runs
-      ? h('button.btn.go', { onclick: () => dispatch({ t: 'next' }) }, finalTurn ? 'See the score' : `Next up: ${v.teams[1 - v.active].name}`)
+      ? h('button.btn.go', { onclick: () => dispatch({ t: 'next' }) }, finalTurn ? 'See the score' : `Next up: ${v.teams[(v.active + 1) % N].name}`)
       : h('p.wait', null, `Waiting for ${nameOf(v.giver)} to continue.`)));
 }
 
 function final() {
-  const w = v.teams[0].score > v.teams[1].score ? 0 : 1;
+  const [first, second] = v.teams.map((t) => t.score).sort((a, b) => b - a);
+  const w = v.teams.findIndex((t) => t.score === first);
   const top = (k) => v.players.reduce((a, b) => ((b[k] || 0) > (a?.[k] || 0) ? b : a), null);
   const talk = top('got'), guard = top('buzz');
   return h(`section.final.t${w}`, null,
     h('header.bar', null, quitButton(), h('span'), soundButton()),
     h('.call', null, h('.dipper', { html: TABO }), h('h2', null, `Panalo ang ${v.teams[w].name}!`),
-      h('p', null, `By ${plural(v.teams[w].score - v.teams[1 - w].score, 'point', 'points')}.`)),
+      h('p', null, `By ${plural(first - second, 'point', 'points')}.`)),
     slabs(v),
     (talk || guard) && h('.awards', null,
       talk && h('p', null, h('b', null, 'Pinakamadaldal'), `${talk.name}, ${plural(talk.got, 'card', 'cards')} guessed`),
@@ -509,7 +514,7 @@ function mount() {
     el.flags = h('.flags', { 'aria-hidden': 'true' }, Array.from({ length: 12 }, (_, i) => h('i', { style: `--i:${i}` }))),
     el.slot = h('.slot'),
     h('.table', null,
-      el.pBawal = h('.pile.bawal', null, h('b'), h('span', null, v.teams[1 - v.active].name)),
+      el.pBawal = h('.pile.bawal', null, h('b'), h('span', null, 'Bawal')),
       el.pGot = h('.pile.got', null, h('b'), h('span', null, v.teams[v.active].name))),
     el.felt = h('.felt', { 'aria-hidden': 'true' }),
     el.dock = h('.dock', null, giver

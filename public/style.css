@@ -34,6 +34,7 @@ small { font-size: 14px; }
 [data-k=pagkain] { --k: var(--mangga); } [data-k=sikat] { --k: var(--rosas); } [data-k=lugar] { --k: var(--tubig); }
 [data-k=buhay] { --k: var(--calamansi); } [data-k=palabas] { --k: var(--dalandan); } [data-k=kahit] { --k: var(--lila); }
 .t0 { --team: var(--tubig); --team-lo: var(--tubig-lo); } .t1 { --team: var(--mangga); --team-lo: var(--mangga-lo); }
+.t2 { --team: var(--rosas); } .t3 { --team: var(--calamansi); } .t4 { --team: var(--dalandan); }
 
 #app { height: 100vh; height: 100dvh; max-width: 480px; margin: 0 auto; position: relative; }
 #app > section { height: 100%; display: flex; flex-direction: column; padding: calc(var(--top) + 8px) 16px calc(var(--bot) + 14px); position: relative; }
@@ -126,10 +127,15 @@ fieldset:disabled .seg input:not(:checked) + span { opacity: .6; }
 .final .dipper { width: 190px; margin-bottom: -6px; } .final .slabs { margin: 0; }
 .awards { display: grid; gap: 8px; margin-top: 14px; } .awards p { background: var(--ube-deep); border-radius: 14px; padding: 10px 14px; } .awards b { display: block; color: var(--mangga); }
 
+.slabs.many { grid-template-columns: repeat(6, 1fr); gap: 8px; } .many .slab { grid-column: span 2; padding: 8px 6px 4px; border-radius: 16px; }
+.many .slab:first-child:nth-last-child(4), .many .slab:first-child:nth-last-child(4) ~ .slab, .many .slab:nth-child(4):nth-last-child(2), .many .slab:nth-child(5):last-child { grid-column: span 3; }
+.many .slab span { font-size: 14px; } .many .slab b { font-size: 36px; } .many .on { outline: 4px solid #fff; }
+.tally.one { grid-template-columns: 1fr; }
+
 /* recap */
 .tally { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0 12px; flex: none; }
 .tally div { background: var(--team); color: var(--ink); border-radius: 18px; padding: 8px 8px 10px; text-align: center; min-width: 0; } .tally b { display: block; font-size: 46px; line-height: 1; } .tally span { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
-.hint { font-weight: 600; text-align: center; margin-bottom: 10px; text-wrap: balance; }
+.hint { font-weight: 600; text-align: center; margin-bottom: 10px; flex: none; text-wrap: balance; }
 .recap ol { list-style: none; padding: 0; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 7px; border-radius: 14px; }
 .recap li { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--paper); color: var(--ink); border-left: 12px solid var(--k); border-radius: 13px; padding: 5px 5px 5px 12px; font-weight: 700; font-size: 18px; line-height: 1.2; }
 .recap li span small { display: block; font-weight: 600; color: #58438a; }
