@@ -735,7 +735,11 @@ async function stayAwake() {
   try { if (v && document.visibilityState === 'visible' && (!lock || lock.released)) lock = await navigator.wakeLock?.request('screen'); } catch {}
 }
 // Safari only counts the end of a touch as a real tap when it decides whether sound may start.
-for (const type of ['pointerdown', 'pointerup', 'touchend', 'click']) document.addEventListener(type, () => { unlock(); stayAwake(); }, { capture: true, passive: true });
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'click']) document.addEventListener(type, (e) => {
+  if (!e.isTrusted) return; // the vibration trick clicks too, but only a real finger may start sound
+  if (type !== 'pointerdown') unlock();
+  stayAwake();
+}, { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     if (mode === 'solo' && v?.phase === 'play') {

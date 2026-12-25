@@ -1,5 +1,23 @@
 // Every sound is synthesised, so there is nothing to download and nothing to lag.
 let ctx, out, noise;
+
+// iPhones treat game sound like a ringtone: silent mode mutes it. While a real audio track is playing,
+// Safari uses the media channel instead, so a silent loop keeps the game audible. No other phone needs this.
+const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+let loop, stale = false;
+function mediaChannel() {
+  if (!loop) {
+    const n = 8000, u32 = (x) => String.fromCharCode(x & 255, (x >> 8) & 255, (x >> 16) & 255, x >> 24);
+    const wav = 'RIFF' + u32(36 + n) + 'WAVEfmt ' + u32(16) + '\x01\0\x01\0' + u32(8000) + u32(8000) + '\x01\0\x08\0data' + u32(n) + '\x80'.repeat(n);
+    loop = new Audio('data:audio/wav;base64,' + btoa(wav));
+    loop.loop = true;
+  }
+  if (loop.paused) loop.play().catch(() => {});
+}
+if (iphone) document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') loop?.pause();
+  else stale = true; // sound can come back broken after a lock or app switch, so start it fresh on the next tap
+});
 let on = true;
 try { on = localStorage.getItem('tabo.sound') !== 'off'; } catch {}
 
@@ -7,12 +25,16 @@ export const soundOn = () => on;
 export function setSound(v) {
   on = v;
   try { localStorage.setItem('tabo.sound', v ? 'on' : 'off'); } catch {}
+  if (!on) loop?.pause();
   if (on) { unlock(); setTimeout(() => sfx.slam(1), 30); }
 }
 
 export function unlock() {
   if (!on) return; // muted: leave the phone's music alone
   try {
+    if (iphone) mediaChannel();
+    if (stale && ctx) { ctx.close().catch(() => {}); ctx = null; }
+    stale = false;
     if (!ctx) {
       if (navigator.audioSession) navigator.audioSession.type = 'playback'; // iPhone: play even with the silent switch on
       ctx = new (window.AudioContext || window.webkitAudioContext)();
