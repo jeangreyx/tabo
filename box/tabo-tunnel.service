@@ -1,0 +1,11 @@
+[Unit]
+Description=Public address for Tabo
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=ubuntu
+ExecStart=/home/ubuntu/tabo/bin/cloudflared tunnel --no-autoupdate --config /dev/null --url http://127.0.0.1:8787
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

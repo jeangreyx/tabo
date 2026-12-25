@@ -1,0 +1,11 @@
+{
+  "name": "tabo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "cards": "node cards/build.js",
+    "test": "node cards/build.js && node --test test.js"
+  },
+  "dependencies": { "ws": "8.23.4" }
+}

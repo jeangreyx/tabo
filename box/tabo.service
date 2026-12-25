@@ -1,0 +1,17 @@
+[Unit]
+Description=Tabo party rooms
+After=network-online.target
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/tabo
+ExecStart=/usr/bin/node server.js
+Environment=PORT=8787
+Restart=always
+RestartSec=1
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+MemoryMax=512M
+[Install]
+WantedBy=multi-user.target
