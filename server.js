@@ -1,11 +1,13 @@
 // Party rooms for Tabo, plus the static site itself. One process, rooms live in memory.
-// ponytail: a restart drops running rooms; save them to disk if that ever hurts.
+// Rooms are also saved to one small file, so a restart picks up where everyone left off.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomInt, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { act, addPlayer, clean, create, view } from './public/engine.js';
+import { CARDS } from './public/cards.js';
 
 const PORT = +(process.env.PORT || 8787);
 const ROOT = path.join(import.meta.dirname, 'public');
@@ -18,9 +20,9 @@ const TYPES = {
 const rooms = new Map(); // code -> { state, tokens: Map(token -> id), socks: Map(id -> ws), timer, used }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x').pathname;
-  if (url === '/health') return res.writeHead(200, { 'access-control-allow-origin': '*' }).end('ok');
   try {
+    const url = req.url.split('?')[0];
+    if (url === '/health') return res.writeHead(200, { 'access-control-allow-origin': '*' }).end('ok');
     const file = path.join(ROOT, decodeURIComponent(url === '/' ? '/index.html' : url));
     if (!file.startsWith(ROOT + path.sep)) throw 0;
     const body = await readFile(file);
@@ -31,6 +33,29 @@ const server = http.createServer(async (req, res) => {
   } catch { res.writeHead(404).end('Not found'); }
 });
 
+const SAVE = process.env.STATE_DIRECTORY && path.join(process.env.STATE_DIRECTORY, 'rooms.json');
+let saving;
+function saveNow() {
+  clearTimeout(saving); saving = null;
+  if (!SAVE) return;
+  try {
+    writeFileSync(SAVE + '.new', JSON.stringify([...rooms].map(([code, r]) => ({ code, state: r.state, tokens: [...r.tokens], used: r.used }))));
+    renameSync(SAVE + '.new', SAVE);
+  } catch (e) { console.error('Could not save rooms:', e.message); }
+}
+function save() { saving ??= setTimeout(saveNow, 500); }
+function load() {
+  if (!SAVE) return;
+  try {
+    for (const { code, state, tokens, used } of JSON.parse(readFileSync(SAVE, 'utf8'))) {
+      if (Date.now() - used > IDLE || state.deck.length !== CARDS.length) continue;
+      state.players.forEach((p) => (p.on = false));
+      rooms.set(code, { state, tokens: new Map(tokens), socks: new Map(), used });
+    }
+  } catch (e) { if (e.code !== 'ENOENT') console.error('Could not load rooms:', e.message); }
+}
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { saveNow(); process.exit(0); });
+
 const send = (ws, m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
 
 function broadcast(code) {
@@ -38,6 +63,7 @@ function broadcast(code) {
   if (!r) return;
   const now = Date.now();
   r.used = now;
+  save();
   for (const [id, ws] of r.socks) send(ws, { t: 'state', code, v: view(r.state, id, now) });
   clearTimeout(r.timer);
   if (r.state.phase === 'play' && r.state.pausedLeft === null) {
@@ -50,7 +76,7 @@ function seat(ws, code, name, token) {
   let id = r.tokens.get(token);
   if (id && !r.state.players.some((p) => p.id === id)) { r.tokens.delete(token); id = null; }
   if (!id) {
-    if (!name) return send(ws, { t: 'error', code: 'name' });
+    if (!name) return send(ws, { t: 'error', code: token ? 'out' : 'name' });
     if (r.state.players.length >= MAX_PLAYERS) return send(ws, { t: 'error', code: 'full' });
     token = randomUUID();
     id = randomUUID().slice(0, 8);
@@ -93,7 +119,7 @@ function handle(ws, m) {
       send(sock, { t: 'error', code: 'out' });
     }
     if (changed) broadcast(code);
-    else send(ws, { t: 'state', code, v: view(r.state, id) }); // put a phone that guessed wrong back in sync
+    else send(ws, { t: 'state', code, v: view(r.state, id), no: true }); // put a phone that guessed wrong back in sync
   }
 }
 
@@ -109,7 +135,8 @@ wss.on('connection', (ws) => {
     if (--budget < 0) return;
     let m;
     try { m = JSON.parse(data); } catch { return; }
-    if (m && typeof m === 'object') handle(ws, m);
+    // one bad message must never take the other rooms down
+    try { if (m && typeof m === 'object') handle(ws, m); } catch (e) { console.error(e); }
   });
   ws.on('close', () => {
     clearInterval(refill);
@@ -133,4 +160,5 @@ setInterval(() => {
   }
 }, 15000);
 
+load();
 server.listen(PORT, '127.0.0.1', () => console.log(`Tabo on http://127.0.0.1:${PORT}`));

@@ -45,10 +45,11 @@ function draw(s) {
 }
 
 // Whoever on the active team has given clues the fewest times goes next. Works for uneven teams.
-function pickGiver(s, except) {
+function pickGiver(s, passed = []) {
   if (!s.party) return;
+  s.passed = passed; // people who said "not me" before this turn
   const team = s.players.filter((p) => p.team === active(s));
-  const rank = (p) => (p.id === except ? 1e6 : 0) + (p.on ? 0 : 1e3) + p.turns;
+  const rank = (p) => (passed.includes(p.id) ? 1e6 * (1 + passed.indexOf(p.id)) : 0) + (p.on ? 0 : 1e3) + p.turns;
   s.giver = team.length ? team.reduce((a, b) => (rank(b) < rank(a) ? b : a)).id : null;
 }
 
@@ -90,7 +91,7 @@ export function act(s, a, me = null, now = Date.now()) {
 
     case 'name': {
       const name = clean(a.name, 18);
-      if (!boss || s.phase !== 'lobby' || !s.teams[a.team] || !name) return false;
+      if (!boss || s.phase !== 'lobby' || ![0, 1].includes(a.team) || !name) return false;
       s.teams[a.team].name = name;
       return true;
     }
@@ -127,7 +128,7 @@ export function act(s, a, me = null, now = Date.now()) {
 
     case 'other': // the chosen clue-giver is getting food; let someone else go
       if (!s.party || !runs || s.phase !== 'ready') return false;
-      pickGiver(s, s.giver);
+      pickGiver(s, [...(s.passed || []).filter((id) => id !== s.giver), s.giver]);
       return true;
 
     case 'go':
@@ -163,7 +164,7 @@ export function act(s, a, me = null, now = Date.now()) {
       return true;
 
     case 'fix': // settle an argument after the turn
-      if (!runs || s.phase !== 'recap' || !s.log[a.i] || !['got', 'bawal', 'skip', 'none'].includes(a.r)) return false;
+      if (!runs || s.phase !== 'recap' || !Number.isInteger(a.i) || !s.log[a.i] || !['got', 'bawal', 'skip', 'none'].includes(a.r)) return false;
       s.log[a.i].r = a.r;
       return true;
 

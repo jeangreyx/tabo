@@ -11,6 +11,7 @@ export function setSound(v) {
 }
 
 export function unlock() {
+  if (!on) return; // muted: leave the phone's music alone
   try {
     if (!ctx) {
       if (navigator.audioSession) navigator.audioSession.type = 'playback'; // iPhone: play even with the silent switch on
@@ -82,11 +83,13 @@ export function buzz(pattern) {
     if (navigator.vibrate) return navigator.vibrate(pattern);
     if (!tap) {
       tap = document.createElement('label');
-      tap.className = 'vh'; tap.setAttribute('aria-hidden', 'true');
+      tap.className = 'vh'; tap.style.cssText = 'position:fixed!important;top:0;left:0'; tap.setAttribute('aria-hidden', 'true');
       const i = document.createElement('input');
       i.type = 'checkbox'; i.tabIndex = -1; i.setAttribute('switch', '');
       tap.append(i); document.body.append(tap);
     }
+    const f = document.activeElement;
     tap.click();
+    if (f && f !== document.activeElement) { document.activeElement?.blur(); f.focus({ preventScroll: true }); }
   } catch {}
 }

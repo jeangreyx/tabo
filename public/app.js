@@ -45,19 +45,20 @@ function receive(view) {
   v = view;
   deadline = now() + v.left;
   leadEnd = now() + v.lead;
+  stayAwake();
   render(prev);
 }
 
 function dispatch(a) {
   if (mode === 'solo') {
-    if (rules.act(solo, a)) { store.set('solo', solo); receive(rules.view(solo)); }
+    if (rules.act(solo, a)) { store.set('solo', solo); if (a.t !== 'name') receive(rules.view(solo)); } // redrawing mid-edit would swallow the next tap
   } else if (mode === 'party') link.send({ t: 'act', a });
 }
 
 function loadSolo() {
   const s = store.get('solo');
   // a new deck size makes a saved shuffle meaningless
-  if (!s || s.party || s.deck?.length !== CARDS.length) return null;
+  if (!s || s.party || s.deck?.length !== CARDS.length || !s.opts || s.teams?.length !== 2 || !s.log || !s.phase) return null;
   if (s.phase === 'play' && s.pausedLeft === null) {
     s.pausedLeft = Math.max(0, Math.min(s.endsAt - Date.now(), s.opts.secs * 1000));
     if (s.pausedLeft < 1000) s.pausedLeft = 1000;
@@ -67,10 +68,19 @@ function loadSolo() {
 
 /* ---------- party connection ---------- */
 
+let server = SERVER;
+// The room server's address can change; ask for the current one when we can't get through.
+async function findServer() {
+  try {
+    const text = await (await fetch(`config.js?${Date.now()}`, { cache: 'no-store' })).text();
+    server = text.match(/SERVER = '(https:[^']+)'/)?.[1] || server;
+  } catch {}
+}
+
 const link = {
   ws: null, hello: null, seat: null, tries: 0, timer: 0, heard: 0,
   url() {
-    const base = /github\.io$/.test(location.hostname) ? SERVER : location.origin;
+    const base = /github\.io$/.test(location.hostname) ? server : location.origin;
     return base && base.replace(/^http/, 'ws');
   },
   open(hello) {
@@ -100,6 +110,7 @@ const link = {
       return joinFailed("Can't reach the party room server. Check your internet, or play on one phone. That always works.");
     }
     if (mode === 'party') banner('Reconnecting…');
+    if (this.tries >= 2) findServer();
     this.timer = setTimeout(() => this.dial(), Math.min(4000, 250 * 2 ** this.tries));
   },
   send(m) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m)); },
@@ -122,14 +133,14 @@ const link = {
       dlg.open && dlg.close();
       history.replaceState(null, '', '?room=' + m.code);
     }
-    if (m.t === 'state') receive(m.v);
+    if (m.t === 'state') { if (m.no) ui.force = true; receive(m.v); }
     if (m.t === 'error') {
       const why = {
         noroom: "That room isn't open. Check the code, or start a new room.",
         full: 'That room is full.',
         busy: 'The server is full right now. Play on one phone instead.',
         name: 'Type your name first.',
-        out: "You've left the room.",
+        out: "You're no longer in that room.",
         elsewhere: 'You opened this room in another tab, so this one stopped.',
       }[m.code] || 'Something went wrong. Try again.';
       this.close();
@@ -139,7 +150,7 @@ const link = {
   },
 };
 setInterval(() => {
-  if (!link.ws || link.ws.readyState !== 1) return;
+  if (!link.ws) return;
   if (now() - link.heard > 14000) { const w = link.ws; w.onclose = null; w.close(); return link.lost(w); }
   link.send({ t: 'ping' });
 }, 5000);
@@ -158,6 +169,8 @@ function ask(title, buttons, body) {
     h('.stack', null, buttons.map(([text, fn, cls = '']) =>
       h('button.btn' + (cls && '.' + cls), { onclick: fn && (() => setTimeout(fn)) }, text)))));
   if (!dlg.open) dlg.showModal();
+  dlg.inert = true; // a double tap must not answer the question it just opened
+  setTimeout(() => (dlg.inert = false), 350);
 }
 
 function howTo() {
@@ -230,11 +243,17 @@ function render(prev) {
   const scroll = changed ? 0 : $('.scroll')?.scrollTop || 0;
   app.replaceChildren({ lobby, ready, recap, final }[v.phase]());
   if ($('.scroll')) $('.scroll').scrollTop = scroll;
-  if (keep && $('#' + keep[0])) { const i = $('#' + keep[0]); i.value = keep[1]; i.focus(); i.setSelectionRange(keep[2], keep[2]); }
+  if (keep && $('#' + keep[0])) { const i = $('#' + keep[0]); i.value = keep[1]; i.focus(); i.setSelectionRange(keep[2], keep[2]); i.onblur = i.onchange; }
   if (v.phase === 'final' && changed) confetti();
+  if (changed && prev) { // excited thumbs are still tapping when a screen changes; don't let them press the new button
+    app.inert = true;
+    clearTimeout(render.t);
+    render.t = setTimeout(() => (app.inert = false), prev.phase === 'play' ? 900 : 400);
+  }
 }
 
 function goHome() {
+  app.inert = false;
   mode = null; v = null; last = ''; ui = {};
   history.replaceState(null, '', location.pathname);
   home();
@@ -252,13 +271,14 @@ function home(code = '') {
       h('h1', null, 'Tabo!'),
       h('p', null, 'The Pinoy party game of words you’re not allowed to say.')),
     h('.stack', null,
-      inGame && h('button.btn.go', { onclick: () => { mode = 'solo'; solo = saved; receive(rules.view(solo)); } }, 'Continue your game'),
-      h('button.btn' + (inGame ? '' : '.go'), { onclick: startSolo }, 'Play on one phone', h('small', null, 'Pass it around. Works without wifi.')),
+      inGame && h('button.btn.go', { onclick: () => { link.close(); banner(''); mode = 'solo'; solo = saved; receive(rules.view(solo)); } }, 'Continue your game'),
+      h('button.btn' + (inGame ? '' : '.go'), { onclick: () => inGame ? ask('Start a new game?', [['Start new game', startSolo, 'bad'], ['Keep my game']], h('p', null, 'This erases the score of the game you left.')) : startSolo() }, 'Play on one phone', h('small', null, 'Pass it around. Works without wifi.')),
       h('button.btn', { onclick: () => partyDialog(code) }, 'Play on everyone’s phones', h('small', null, 'One of you starts a room, the rest join.')),
       h('button.text', { onclick: howTo }, 'How to play'))));
 }
 
 function startSolo() {
+  link.close(); banner('');
   const old = loadSolo();
   solo = rules.create();
   if (old) { // keep names, settings and our place in the deck, so cards don't repeat
@@ -297,7 +317,7 @@ function partyDialog(code = '') {
     h('.stack', null,
       h('button.btn.go', { type: 'submit' }, code ? 'Join' : 'Join room'),
       !code && h('button.btn', { type: 'button', onclick: () => go(false) }, 'Start a new room'),
-      h('button.text', { type: 'button', onclick: () => { link.close(); dlg.close(); } }, 'Cancel'))));
+      h('button.text', { type: 'button', onclick: () => { link.close(); dlg.close(); goHome(); } }, 'Cancel'))));
   if (!code) {
     const submit = $('.go', dlg);
     const sync = () => (submit.hidden = !room.value.trim());
@@ -451,7 +471,7 @@ function confetti() {
 let ui = {}; // live elements for the turn on screen
 
 function play() {
-  if (ui.turn !== v.turn || !ui.root) mount();
+  if (ui.turn !== v.turn || ui.role !== v.role || ui.boss !== v.boss || !ui.root) mount();
   // 1. put every finished card where it belongs
   for (const e of v.log) {
     const c = ui.cards.get(e.n);
@@ -460,10 +480,12 @@ function play() {
     land(e, ui.live);
   }
   // 2. show the current card, unless this phone has already moved ahead of the server
-  const ahead = ui.n > v.n && !ui.force && now() - ui.tapped < 2500;
+  const ahead = ui.n > v.n && !ui.force && !v.paused && now() - ui.tapped < 2500;
   if (!ahead && (ui.n !== v.n || (!ui.card && v.card))) {
     for (const [n, c] of ui.cards) if (n >= v.n) { c.el?.remove(); ui.cards.delete(n); }
     ui.skips = v.skips;
+    // someone else changed the card: ignore thumbs that were aimed at the last one
+    if (v.party && ui.live && ui.card) ui.lock = now() + 700;
     show(v.card, v.n);
   }
   if (!ahead) ui.skips = v.skips;
@@ -479,7 +501,7 @@ function play() {
 function mount() {
   const giver = v.role === 'solo' || v.role === 'giver';
   const btn = (r, text, small) => h(`button.key.${r}`, { onclick: () => tap(r) }, text, small);
-  const el = ui = { turn: v.turn, role: v.role, cards: new Map(), n: -1, live: false, lock: 0, tapped: 0, skips: v.skips, streak: 0, secs: null };
+  const el = ui = { turn: v.turn, role: v.role, boss: v.boss, cards: new Map(), n: -1, live: false, lock: 0, tapped: 0, skips: v.skips, streak: 0, secs: null };
   el.root = h(`section.play.t${v.active}.${v.role}`, null,
     h('header.bar', null,
       v.boss || giver ? h('button.icon', { 'aria-label': 'Pause', html: ICON.pause, onclick: () => dispatch({ t: 'pause' }) }) : h('span'),
@@ -518,15 +540,16 @@ function show(card, n) {
 
 function tap(r) {
   const t = now();
-  if (t < ui.lock || v.paused || t < leadEnd || !ui.card) return;
+  if (t < ui.lock || v.paused || t < leadEnd || !ui.card) return false;
   if (r === 'skip' && ui.skips <= 0) {
     ui.dock.querySelector('.skip')?.animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 160 });
     if (ui.top && !calm.matches) settleBack(ui.top);
-    return buzz(20);
+    buzz(20);
+    return true;
   }
   ui.lock = t + 330; // one tap, one card, even with excited thumbs
-  if (!v.party) return dispatch({ t: r, n: ui.n });
-  if (v.role === 'watcher') { sfx.smack(); buzz(40); return dispatch({ t: r, n: ui.n }); }
+  if (!v.party) { dispatch({ t: r, n: ui.n }); return true; }
+  if (v.role === 'watcher') { sfx.smack(); buzz(40); dispatch({ t: r, n: ui.n }); return true; }
   // Clue-giver in a party room: move now, let the server catch up.
   const n = ui.n;
   ui.tapped = t;
@@ -535,6 +558,7 @@ function tap(r) {
   show(v.n === n ? v.next : null, n + 1);
   paintCounts();
   dispatch({ t: r, n });
+  return true;
 }
 
 /* A finished card lifts, drops, and slaps onto its pile. The card that lands is the card that was
@@ -650,7 +674,7 @@ function grab(el) {
     if (e.pointerId !== id) return;
     id = null;
     const r = e.type === 'pointerup' ? wish() : '';
-    if (r && now() >= ui.lock) return tap(r);
+    if (r && tap(r)) return;
     if (dx || dy) settleBack(el);
   };
   el.onpointerup = el.onpointercancel = end;
@@ -705,7 +729,8 @@ let lock;
 async function stayAwake() {
   try { if (v && document.visibilityState === 'visible' && (!lock || lock.released)) lock = await navigator.wakeLock?.request('screen'); } catch {}
 }
-document.addEventListener('pointerdown', () => { unlock(); stayAwake(); }, { capture: true, passive: true });
+// Safari only counts the end of a touch as a real tap when it decides whether sound may start.
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'click']) document.addEventListener(type, () => { unlock(); stayAwake(); }, { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     if (mode === 'solo' && v?.phase === 'play') {
@@ -717,6 +742,9 @@ document.addEventListener('visibilitychange', () => {
     if (link.hello && !link.ws) { link.tries = 0; link.dial(); }
     else if (link.ws?.readyState === 1) { link.heard = Math.max(link.heard, now() - 11000); link.send({ t: 'ping' }); }
   }
+});
+matchMedia('(orientation: landscape) and (max-height: 500px) and (min-width: 560px)').addEventListener('change', (e) => {
+  if (e.matches && mode === 'solo') dispatch({ t: 'pause' });
 });
 addEventListener('online', () => { if (link.hello && !link.ws) link.dial(); });
 addEventListener('resize', () => {
@@ -740,4 +768,9 @@ if (seat?.token && (!invited || invited === seat.code)) {
   link.open({ t: 'join', ...seat });
 } else if (invited) partyDialog(invited);
 
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  const had = navigator.serviceWorker.controller;
+  // a new version arrived: use it straight away, but never in the middle of anything
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !mode && !link.hello && !dlg.open) location.reload(); });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+}

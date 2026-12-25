@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import net from 'node:net';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync } from 'node:fs';
 import WebSocket from 'ws';
 import { act, addPlayer, create, points, view, LEAD, SKIPS } from './public/engine.js';
 import { CARDS } from './public/cards.js';
@@ -93,6 +97,16 @@ test('party: roles, secrecy, and fair turns with uneven teams', () => {
   assert.ok(Math.max(...by(0)) - Math.min(...by(0)) <= 1);
 });
 
+test('party: "let someone else go" works through the whole team', () => {
+  const s = party(8);
+  act(s, { t: 'start' }, 'p0');
+  const asked = [s.giver];
+  for (let i = 0; i < 3; i++) { act(s, { t: 'other' }, 'p0'); asked.push(s.giver); }
+  assert.equal(new Set(asked).size, 4);
+  act(s, { t: 'other' }, 'p0');
+  assert.equal(s.giver, asked[0]);
+});
+
 test('party: people leaving, joining late, and hostile input never break a room', () => {
   const s = party(4);
   act(s, { t: 'start' }, 'p0'); act(s, { t: 'go' }, s.giver, T);
@@ -117,9 +131,14 @@ test('party: people leaving, joining late, and hostile input never break a room'
 
 test('server: ten phones, reconnects, redaction, bad messages', async (t) => {
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const proc = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: port }, stdio: ['ignore', 'pipe', 'inherit'] });
-  t.after(() => proc.kill());
-  await new Promise((ok) => proc.stdout.once('data', ok));
+  const dir = mkdtempSync(path.join(tmpdir(), 'tabo-'));
+  let proc;
+  const boot = () => {
+    proc = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: port, STATE_DIRECTORY: dir }, stdio: ['ignore', 'pipe', 'inherit'] });
+    return new Promise((ok) => proc.stdout.once('data', ok));
+  };
+  t.after(() => { proc.kill(); rmSync(dir, { recursive: true }); });
+  await boot();
   const connect = async (hello) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}`), c = { ws, v: null, seat: null, err: null, n: 0 };
     ws.on('message', (d) => { const m = JSON.parse(d); if (m.t === 'state') { c.v = m.v; c.n++; } if (m.t === 'seat') c.seat = m; if (m.t === 'error') c.err = m.code; });
@@ -151,7 +170,7 @@ test('server: ten phones, reconnects, redaction, bad messages', async (t) => {
   await until(() => back.v?.role === 'giver', 'the giver gets their seat back');
   assert.equal(back.v.log.length, 1);
   const w = all.find((c) => c.v.role === 'watcher');
-  ['', 'null', '[]', '{"t":"act"}', '{"t":"act","a":null}', '{"t":"act","a":{"t":"got","n":{}}}', '{"t":"join"}', '{"t":"create"}'].forEach((x) => w.ws.send(x));
+  ['', 'null', '[]', '{"t":"act"}', '{"t":"act","a":null}', '{"t":"act","a":{"t":"got","n":{}}}', '{"t":"join"}', '{"t":"create"}', '{"t":"act","a":{"t":"name","team":"length","name":"x"}}', '{"t":"act","a":{"t":"fix","i":"length","r":"got"}}'].forEach((x) => w.ws.send(x));
   const lost = await connect({ t: 'join', code: 'AAAA', name: 'x' });
   await until(() => lost.err === 'noroom', 'unknown room is reported');
   const noName = await connect({ t: 'join', code, name: '  ' });
@@ -159,6 +178,12 @@ test('server: ten phones, reconnects, redaction, bad messages', async (t) => {
   const big = await connect({ t: 'ping' }); big.ws.on('error', () => {}); big.ws.send('x'.repeat(9000));
   await until(() => big.ws.readyState === 3, 'oversized messages are cut off');
   for (const p of ['/..%2fserver.js', '/%2e%2e/package.json', '/%', '/nope']) assert.equal((await fetch(`http://127.0.0.1:${port}${p}`)).status, 404);
+  await new Promise((ok) => { const c = net.connect(port, '127.0.0.1', () => c.write('GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')); c.on('data', () => {}); c.on('close', ok); });
   assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
+  proc.kill(); await new Promise((ok) => proc.on('exit', ok)); // restart in the middle of a turn
+  await boot();
+  const again = await connect({ t: 'join', code, token: giver.seat.token });
+  await until(() => again.v?.role === 'giver' && again.v.phase === 'play' && again.v.log.length === 1, 'the turn survives a restart');
+  again.ws.terminate();
   [...all, back, noName, lost].forEach((c) => c.ws.terminate());
 });
