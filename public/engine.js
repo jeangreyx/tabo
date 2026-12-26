@@ -2,7 +2,7 @@
 // one-phone game in the browser and the party rooms on the server.
 import { CARDS } from './cards.js';
 
-export const SKIPS = 3;        // skips allowed per turn
+export const SKIPS = 6;        // skips allowed per turn
 export const LEAD = 3000;      // 3-2-1 before the clock starts
 export const SECS = [60, 75, 90];
 export const ROUNDS = [3, 5, 8]; // turns each team gets
